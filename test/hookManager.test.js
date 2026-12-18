@@ -139,3 +139,23 @@ test('installed script + written config drive real hook decisions', () => {
   assert.equal(decide('view_file').decision, 'auto_approve');
   assert.deepEqual(decide('run_command'), {});
 });
+
+test('normalizeScope keeps only well-typed values (what the hook will actually see)', () => {
+  assert.deepEqual(
+    hm.normalizeScope({ mode: 'LIST', allowTools: 'run_command', denyTools: ['a', 5, null], autoAcceptEdits: 'yes' }),
+    { mode: 'all', allowTools: [], denyTools: ['a'], autoAcceptEdits: false }
+  );
+});
+
+test('describeWidening catches a deny list replaced by a non-array value', () => {
+  const prev = hm.normalizeScope({ mode: 'all', denyTools: ['run_command'] });
+  const next = hm.normalizeScope({ mode: 'all', denyTools: 'run_command' });
+  assert.equal(hm.describeWidening(prev, next).length, 1);
+});
+
+test('describeWidening treats turning on autoAcceptEdits as widening', () => {
+  const prev = hm.normalizeScope({ mode: 'all', autoAcceptEdits: false });
+  const next = hm.normalizeScope({ mode: 'all', autoAcceptEdits: true });
+  assert.equal(hm.describeWidening(prev, next).length, 1);
+  assert.deepEqual(hm.describeWidening(next, prev), []);
+});

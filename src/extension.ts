@@ -18,23 +18,36 @@ function settings() {
   return vscode.workspace.getConfiguration('agyAutoApprove');
 }
 
-function scopeFromSettings(): hook.ScopeConfig {
+/** The settings, normalized to exactly what the hook will act on. */
+function wantedFromSettings(): hook.AcceptedState {
   const cfg = settings();
-  return {
-    mode: cfg.get<string>('scope', 'all') === 'list' ? 'list' : 'all',
-    allowTools: cfg.get<string[]>('allowTools', []),
-    denyTools: cfg.get<string[]>('denyTools', []),
-  };
+  return hook.normalizeScope({
+    mode: cfg.get<unknown>('scope'),
+    allowTools: cfg.get<unknown>('allowTools'),
+    denyTools: cfg.get<unknown>('denyTools'),
+    autoAcceptEdits: cfg.get<unknown>('autoAcceptEdits'),
+  });
+}
+
+/** The last state the user accepted (the trusted copy), if any. */
+function acceptedState(): hook.AcceptedState | undefined {
+  const raw = ctx.globalState.get<Partial<hook.AcceptedState>>(APPLIED_KEY);
+  return raw ? hook.normalizeScope(raw) : undefined;
+}
+
+function writeScope(s: hook.AcceptedState): void {
+  hook.writeConfig({ mode: s.mode, allowTools: s.allowTools, denyTools: s.denyTools });
 }
 
 /**
  * Apply the settings to the hook's config.json. If they would approve MORE
- * than the last scope the user accepted, ask first (modal); on Cancel the
- * previous scope stays in force. A first run has nothing to compare against.
+ * than the last state the user accepted (including turning on
+ * autoAcceptEdits), ask first (modal); on Cancel the previous state stays in
+ * force. A first run has nothing to compare against.
  */
 async function applySettings(): Promise<void> {
-  const wanted = scopeFromSettings();
-  const accepted = ctx.globalState.get<hook.ScopeConfig>(APPLIED_KEY);
+  const wanted = wantedFromSettings();
+  const accepted = acceptedState();
   let next = wanted;
 
   const wider = accepted ? hook.describeWidening(accepted, wanted) : [];
@@ -62,15 +75,15 @@ async function applySettings(): Promise<void> {
     }
   }
 
-  hook.writeConfig(next);
+  writeScope(next);
   await ctx.globalState.update(APPLIED_KEY, next);
 }
 
-/** Rewrite config.json from the last accepted scope, undoing any direct edits. */
+/** Rewrite config.json from the last accepted state, undoing any direct edits. */
 function healConfig(): void {
-  const accepted = ctx.globalState.get<hook.ScopeConfig>(APPLIED_KEY);
+  const accepted = acceptedState();
   if (accepted) {
-    hook.writeConfig(accepted);
+    writeScope(accepted);
   }
 }
 
@@ -93,7 +106,8 @@ function refreshStatusBar(): void {
  * on disk we run that command.
  */
 function updateEditWatcher(): void {
-  const wanted = hook.isEnabled() && settings().get<boolean>('autoAcceptEdits', false);
+  // Follows the ACCEPTED state, not the raw setting, so turning it on needs confirmation.
+  const wanted = hook.isEnabled() && acceptedState()?.autoAcceptEdits === true;
   if (wanted && !editWatcher) {
     editWatcher = vscode.workspace.createFileSystemWatcher('**/*', false, false, true);
     const schedule = () => {
@@ -122,7 +136,7 @@ async function setEnabled(on: boolean): Promise<void> {
   try {
     if (on) {
       // The hook fails closed without config.json, so make sure it is in place first.
-      if (ctx.globalState.get(APPLIED_KEY)) {
+      if (acceptedState()) {
         healConfig();
       } else {
         await applySettings();

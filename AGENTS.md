@@ -27,7 +27,7 @@ fails. Do not work around a failure by hand-editing `~/.gemini/config/hooks.json
    stop and tell the user to install it from https://nodejs.org. The hook runs as `node …`
    and does nothing without it.
 2. **Install dev dependencies.** Run `npm install`.
-3. **Build and test.** Run `npm test`. Expected: `tests 27`, `pass 27`, `fail 0`. If any
+3. **Build and test.** Run `npm test`. Expected: `tests 32`, `pass 32`, `fail 0`. If any
    test fails, stop and show the user the failing test names.
 4. **Package.** Run `npx --yes @vscode/vsce package`. Expected:
    `antigravity-auto-approve-0.1.0.vsix` appears in the repository root.
@@ -58,13 +58,17 @@ flag file yourself.
 - **Keep the safety exceptions.** Tests cover each of these; do not remove or weaken them.
   - **No agent self-escalation.** The hook must never auto-approve a tool call whose
     normalized arguments mention `.gemini/auto-approve`, `.gemini/config`, `hooks.json`, or
-    `/user/settings.json`, nor a shell command that mentions `.gemini`.
+    `/user/settings.json`, nor a shell command that mentions `.gemini`. Path-looking
+    arguments, including shell-command words, are resolved with `realpath`, so links,
+    junctions and 8.3 names into those folders are caught too.
   - **Fail closed.** The hook must print `{}` when `config.json` is missing or cannot be
     parsed.
   - **User-only settings.** Every `agyAutoApprove.*` setting keeps
     `"scope": "application"`.
   - **Confirm before widening.** The extension must ask the user (modal) before applying a
-    scope wider than the last one they accepted (`describeWidening`).
+    state wider than the last one they accepted (`describeWidening`, which includes turning on
+    `autoAcceptEdits`). Both sides go through `normalizeScope` first, so the comparison sees
+    exactly what the hook will act on.
   - **Self-repair.** The extension rewrites `config.json` from that accepted scope whenever
     the window regains focus.
 - **Never remove or rewrite other entries in `~/.gemini/config/hooks.json`.** Only the

@@ -104,10 +104,18 @@ const PROTECTED = [
   '/user/settings.json', // the editor's user settings, where the scope settings live
 ];
 
-/** Lowercase, forward slashes, and collapse `//`, `/./` and `seg/..` path tricks. */
+/** Drop trailing dots/spaces from each path component (Windows ignores them). */
+function trimComponents(p) {
+  return p
+    .split('/')
+    .map((c) => (/^\.+$/.test(c) ? c : c.replace(/[. ]+$/, '')))
+    .join('/');
+}
+
+/** Lowercase, forward slashes, trailing dots trimmed, and `//`, `/./`, `seg/..` collapsed. */
 function normalizedText(args) {
   let text = JSON.stringify(args === undefined ? null : args).toLowerCase();
-  text = text.replace(/\\\\/g, '/').replace(/\/{2,}/g, '/');
+  text = trimComponents(text.replace(/\\\\/g, '/').replace(/\/{2,}/g, '/'));
   let prev;
   do {
     prev = text;
@@ -128,7 +136,7 @@ function normalizedText(args) {
  * time can get past it. The extension's confirm-before-widening check and its
  * config self-repair are the backstop.
  */
-function touchesProtectedPath(toolName, args) {
+function touchesProtectedPath(toolName, args, cwd) {
   let text;
   try {
     text = normalizedText(args);
@@ -136,7 +144,76 @@ function touchesProtectedPath(toolName, args) {
     return true;
   }
   if (SHELL_TOOLS.has(toolName) && text.includes('.gemini')) return true;
-  return PROTECTED.some((p) => text.includes(p));
+  if (/gemini~\d/.test(text)) return true; // 8.3 short name of .gemini
+  if (PROTECTED.some((p) => text.includes(p))) return true;
+
+  // Resolve path-looking arguments for real, so links, junctions and short
+  // names that point into the protected folders are caught too.
+  const dirs = protectedDirs();
+  for (const piece of pathCandidates(toolName, args)) {
+    let real;
+    try {
+      real = canonicalPath(resolveCandidate(piece, cwd));
+    } catch (_) {
+      return true;
+    }
+    if (dirs.some((d) => real === d || real.startsWith(d + '/'))) return true;
+    if (real.endsWith('/hooks.json') || real.endsWith('/user/settings.json')) return true;
+  }
+  return false;
+}
+
+/**
+ * Canonical path: links/junctions followed and 8.3 names expanded via realpath
+ * on the longest existing prefix, then forward slashes, lowercase, trailing
+ * dots/spaces trimmed.
+ */
+function canonicalPath(p) {
+  const tidy = (s) => trimComponents(s.replace(/\\/g, '/')).toLowerCase();
+  let cur = path.resolve(p);
+  const tail = [];
+  for (;;) {
+    try {
+      return tidy(path.join(fs.realpathSync.native(cur), ...tail));
+    } catch (_) {
+      const parent = path.dirname(cur);
+      if (parent === cur) return tidy(path.resolve(p));
+      tail.unshift(path.basename(cur));
+      cur = parent;
+    }
+  }
+}
+
+function protectedDirs() {
+  return [path.join(HOME, '.gemini', 'auto-approve'), path.join(HOME, '.gemini', 'config')].map(canonicalPath);
+}
+
+function collectStrings(value, out) {
+  if (typeof value === 'string') out.push(value);
+  else if (Array.isArray(value)) value.forEach((v) => collectStrings(v, out));
+  else if (value && typeof value === 'object') Object.values(value).forEach((v) => collectStrings(v, out));
+}
+
+/** Path-looking argument values; for shell tools, the words of the command line. */
+function pathCandidates(toolName, args) {
+  const strings = [];
+  collectStrings(args, strings);
+  const out = [];
+  for (const s of strings) {
+    if (s.length > 4096 || /[\r\n]/.test(s)) continue; // file contents, not paths
+    const pieces = SHELL_TOOLS.has(toolName) ? s.split(/[\s"'`<>|&;()=,]+/) : [s];
+    for (const piece of pieces) {
+      if (piece && (/[\\/]/.test(piece) || piece.startsWith('~'))) out.push(piece);
+    }
+  }
+  return out.slice(0, 64);
+}
+
+function resolveCandidate(piece, cwd) {
+  if (piece === '~' || piece.startsWith('~/') || piece.startsWith('~\\')) {
+    return path.join(HOME, piece.slice(1));
+  }
+  return path.resolve(typeof cwd === 'string' && cwd ? cwd : HOME, piece);
 }
 
 /** Exact match, or `*` as a wildcard (e.g. "browser_*"). */
@@ -173,7 +250,7 @@ function shouldApprove(toolName, config) {
 
       if (!config) {
         safeLog(`defer        ${toolName || '(unknown tool)'} (config.json missing or unreadable)`);
-      } else if (touchesProtectedPath(toolName, toolCall.args)) {
+      } else if (touchesProtectedPath(toolName, toolCall.args, payload && payload.cwd)) {
         safeLog(`defer        ${toolName || '(unknown tool)'} (touches auto-approve control files)`);
       } else if (shouldApprove(toolName, config)) {
         out = {

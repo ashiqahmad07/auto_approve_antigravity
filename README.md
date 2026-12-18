@@ -111,28 +111,34 @@ Off by default.
 - **Anything that could change what gets approved.** A tool call whose arguments mention
   `.gemini/auto-approve`, `.gemini/config`, any `hooks.json`, or the editor's
   `User/settings.json` is never auto-approved, and neither is a shell command that mentions
-  `.gemini` at all. Paths are normalized first (`//`, `/./`, `x/..`). That stops the agent from
+  `.gemini` at all. Paths are normalized first (`//`, `/./`, `x/..`, trailing dots, 8.3 short
+  names), and path-looking arguments, including the words of a shell command, are resolved
+  for real, following symlinks and junctions. That stops the agent from
   widening its own scope or planting a hook that keeps approving after you switch OFF.
   Antigravity's own artifact writes under `~/.gemini/antigravity/` are still approved. Editing
   a file whose *content* mentions `hooks.json` (like this README) shows the normal prompt.
 - **A missing or broken `config.json`.** The extension always writes it before turning the
   hook ON, so if it's gone or unreadable the hook fails closed and shows the normal prompt.
 
-**Backstop.** The path check matches text, so a shell command that builds a path at run time
-can get past it, but only if you've let shell commands through. Behind it:
+**The honest limit.** If `run_command` is auto-approved, the agent can run any program, and a
+program can work out a path while it runs. No check of a tool call's arguments can fully
+protect anything in that case. For a firm guarantee, use `scope: "list"` without
+`run_command`, or put deny rules in Antigravity's own permission settings. The path check
+closes the cheap tricks. Behind it:
 
 - Scope settings are user-level only (`"scope": "application"`), so a repository you open
   cannot loosen them through its own `.vscode/settings.json`.
 - The extension remembers the last scope you accepted in its own storage inside the editor.
   If the settings ever approve *more* than that (scope `list` → `all`, a tool removed from
-  `denyTools`, a tool added to `allowTools`), a modal asks you before it takes effect. Cancel
+  `denyTools`, a tool added to `allowTools`, `autoAcceptEdits` turned on, or a value of the
+  wrong type that the hook would ignore), a modal asks you before it takes effect. Cancel
   keeps the previous scope.
 - Whenever the window regains focus, `config.json` is rewritten from that accepted scope,
   undoing any direct edits to it.
 
 ## Verified
 
-The test suite (`npm test`, 27 tests) runs the real hook script and the `hooks.json`
+The test suite (`npm test`, 32 tests) runs the real hook script and the `hooks.json`
 manager. End-to-end, against `agy` 1.6.0 with the `request-review` policy: with the hook
 OFF, a `run_command` call was refused ("a tool required the "command" permission … so it
 was auto-denied"); with the hook ON, the same call ran and the log recorded

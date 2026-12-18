@@ -173,3 +173,37 @@ test('armed: approvals are written to hook.log', () => {
   const log = fs.readFileSync(path.join(baseDir(home), 'hook.log'), 'utf8');
   assert.match(log, /auto_approve\s+run_command/);
 });
+
+/** Payload with an explicit agent working directory (relative paths resolve against it). */
+function payloadIn(cwd, toolName, args) {
+  return JSON.stringify({ toolCall: { id: 't', name: toolName, args }, cwd, hookEventName: 'PreToolUse' });
+}
+
+test('armed: Windows trailing-dot and 8.3 short-name tricks are caught', () => {
+  const home = makeHome();
+  arm(home);
+  for (const target of [
+    'C:\\Users\\someone\\.gemini.\\auto-approve.\\config.json',
+    'C:\\Users\\someone\\GEMINI~1\\AUTO-A~1\\config.json',
+  ]) {
+    assert.deepEqual(runHook(home, payloadFor('file_change', { TargetFile: target })), {}, target);
+  }
+});
+
+test('armed: a junction/symlink pointing into ~/.gemini is resolved and caught', () => {
+  const home = makeHome();
+  arm(home);
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-aa-work-'));
+  const link = path.join(work, 'innocent');
+  fs.symlinkSync(path.join(home, '.gemini'), link, 'junction');
+
+  const viaLink = path.join(link, 'auto-approve', 'config.json');
+  assert.deepEqual(runHook(home, payloadFor('file_change', { TargetFile: viaLink })), {});
+
+  const cmd = { CommandLine: 'echo {} > innocent\\auto-approve\\config.json' };
+  assert.deepEqual(runHook(home, payloadIn(work, 'run_command', cmd)), {});
+
+  // Ordinary files in the same workspace are still approved.
+  const ok = { TargetFile: path.join(work, 'src', 'index.ts') };
+  assert.equal(runHook(home, payloadIn(work, 'file_change', ok)).decision, 'auto_approve');
+});

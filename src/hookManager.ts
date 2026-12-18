@@ -143,25 +143,63 @@ export function isEnabled(): boolean {
   return fs.existsSync(paths().flag);
 }
 
+/** Everything the user has to accept: the hook's scope plus edit auto-accept. */
+export interface AcceptedState extends ScopeConfig {
+  autoAcceptEdits: boolean;
+}
+
+/**
+ * Coerce raw settings into exactly what the hook will act on: `mode` is "list"
+ * only if it is literally "list" (anything else means "all"), tool lists are
+ * arrays of strings (anything else is dropped, as the hook would drop it).
+ * Comparing normalized values keeps describeWidening and the hook in agreement.
+ */
+export function normalizeScope(raw: {
+  mode?: unknown;
+  allowTools?: unknown;
+  denyTools?: unknown;
+  autoAcceptEdits?: unknown;
+}): AcceptedState {
+  const strings = (v: unknown): string[] =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  return {
+    mode: raw.mode === 'list' ? 'list' : 'all',
+    allowTools: strings(raw.allowTools),
+    denyTools: strings(raw.denyTools),
+    autoAcceptEdits: raw.autoAcceptEdits === true,
+  };
+}
+
 /**
  * Every way `next` would auto-approve more than `prev` (empty = not wider).
- * The extension asks the user before applying a wider scope, so a change to
- * the settings that nobody confirmed (e.g. made by the agent) has no effect.
+ * Both sides are normalized first. The extension asks the user before applying
+ * a wider scope, so a settings change nobody confirmed (e.g. made by the
+ * agent) has no effect.
  */
-export function describeWidening(prev: ScopeConfig, next: ScopeConfig): string[] {
+export function describeWidening(
+  prevRaw: Partial<AcceptedState>,
+  nextRaw: Partial<AcceptedState>
+): string[] {
+  const prev = normalizeScope(prevRaw);
+  const next = normalizeScope(nextRaw);
   const out: string[] = [];
   if (prev.mode === 'list' && next.mode === 'all') {
     out.push('scope changed from "list" to "all" (approve every tool)');
   }
-  const unDenied = prev.denyTools.filter((t) => !next.denyTools.includes(t));
+  const nextDeny = new Set(next.denyTools);
+  const unDenied = prev.denyTools.filter((t) => !nextDeny.has(t));
   if (unDenied.length) {
     out.push(`removed from denyTools: ${unDenied.join(', ')}`);
   }
   if (prev.mode === 'list' && next.mode === 'list') {
-    const added = next.allowTools.filter((t) => !prev.allowTools.includes(t));
+    const prevAllow = new Set(prev.allowTools);
+    const added = next.allowTools.filter((t) => !prevAllow.has(t));
     if (added.length) {
       out.push(`added to allowTools: ${added.join(', ')}`);
     }
+  }
+  if (!prev.autoAcceptEdits && next.autoAcceptEdits) {
+    out.push('autoAcceptEdits turned on (agent edits accepted automatically)');
   }
   return out;
 }
