@@ -143,6 +143,29 @@ export function isEnabled(): boolean {
   return fs.existsSync(paths().flag);
 }
 
+/**
+ * Every way `next` would auto-approve more than `prev` (empty = not wider).
+ * The extension asks the user before applying a wider scope, so a change to
+ * the settings that nobody confirmed (e.g. made by the agent) has no effect.
+ */
+export function describeWidening(prev: ScopeConfig, next: ScopeConfig): string[] {
+  const out: string[] = [];
+  if (prev.mode === 'list' && next.mode === 'all') {
+    out.push('scope changed from "list" to "all" (approve every tool)');
+  }
+  const unDenied = prev.denyTools.filter((t) => !next.denyTools.includes(t));
+  if (unDenied.length) {
+    out.push(`removed from denyTools: ${unDenied.join(', ')}`);
+  }
+  if (prev.mode === 'list' && next.mode === 'list') {
+    const added = next.allowTools.filter((t) => !prev.allowTools.includes(t));
+    if (added.length) {
+      out.push(`added to allowTools: ${added.join(', ')}`);
+    }
+  }
+  return out;
+}
+
 /** Write the scope config the hook reads on every call (atomically: the hook
  *  fails closed on a corrupt file, so it must never see a partial write). */
 export function writeConfig(config: ScopeConfig): void {

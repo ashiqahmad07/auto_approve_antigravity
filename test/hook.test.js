@@ -23,13 +23,14 @@ function baseDir(home) {
   return path.join(home, '.gemini', 'auto-approve');
 }
 
-function arm(home, config) {
+const DEFAULT_CONFIG = { mode: 'all', allowTools: [], denyTools: [] };
+
+/** Arm the hook the way the extension does: config.json first, then the flag. */
+function arm(home, config = DEFAULT_CONFIG) {
   fs.mkdirSync(baseDir(home), { recursive: true });
+  const body = typeof config === 'string' ? config : JSON.stringify(config);
+  fs.writeFileSync(path.join(baseDir(home), 'config.json'), body);
   fs.writeFileSync(path.join(baseDir(home), 'enabled'), new Date().toISOString());
-  if (config !== undefined) {
-    const body = typeof config === 'string' ? config : JSON.stringify(config);
-    fs.writeFileSync(path.join(baseDir(home), 'config.json'), body);
-  }
 }
 
 function payloadFor(toolName, args = { CommandLine: 'npm test' }) {
@@ -98,10 +99,46 @@ test('armed: corrupt config.json defers to the normal prompt (fails closed)', ()
   assert.deepEqual(runHook(home, payloadFor('run_command')), {});
 });
 
-test('armed: missing config.json uses the default (approve all)', () => {
+test('armed: missing config.json defers (the extension always writes it before arming)', () => {
   const home = makeHome();
   arm(home);
-  assert.equal(runHook(home, payloadFor('run_command')).decision, 'auto_approve');
+  fs.unlinkSync(path.join(baseDir(home), 'config.json'));
+  assert.deepEqual(runHook(home, payloadFor('run_command')), {});
+});
+
+test('armed: path tricks around the control folder are still caught', () => {
+  const home = makeHome();
+  arm(home);
+  for (const target of [
+    'C:\\Users\\someone\\.gemini\\.\\auto-approve\\config.json',
+    '/home/someone/.gemini//auto-approve/enabled',
+    '/home/someone/.gemini/x/../auto-approve/enabled',
+    '/home/someone/.gemini/config/plugins/evil/hooks/run.js',
+  ]) {
+    assert.deepEqual(runHook(home, payloadFor('file_change', { TargetFile: target })), {}, target);
+  }
+});
+
+test('armed: shell commands that mention .gemini always prompt', () => {
+  const home = makeHome();
+  arm(home);
+  const cmd = { CommandLine: 'cd ~/.gemini && rm -rf a*o-approve' };
+  assert.deepEqual(runHook(home, payloadFor('run_command', cmd)), {});
+});
+
+test("armed: the editor's user settings.json always prompts", () => {
+  const home = makeHome();
+  arm(home);
+  const target = 'C:\\Users\\someone\\AppData\\Roaming\\Antigravity IDE\\User\\settings.json';
+  assert.deepEqual(runHook(home, payloadFor('file_change', { TargetFile: target })), {});
+});
+
+test("armed: Antigravity's own artifact writes under ~/.gemini/antigravity are still approved", () => {
+  const home = makeHome();
+  arm(home);
+  const target = 'C:\\Users\\someone\\.gemini\\antigravity\\brain\\abc123\\task.md';
+  const out = runHook(home, payloadFor('file_change', { TargetFile: target }));
+  assert.equal(out.decision, 'auto_approve');
 });
 
 test('armed: never auto-approves edits to its own control files', () => {

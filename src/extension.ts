@@ -3,22 +3,75 @@ import * as path from 'path';
 import { execFile } from 'child_process';
 import * as hook from './hookManager';
 
+/** globalState key: the last scope the user accepted. Lives in the editor's
+ *  own state store, which the agent's file tools don't edit, so it is the
+ *  trusted copy that config.json is rebuilt from. */
+const APPLIED_KEY = 'appliedScope';
+
+let ctx: vscode.ExtensionContext;
 let statusBar: vscode.StatusBarItem;
 let editWatcher: vscode.FileSystemWatcher | undefined;
 let acceptTimer: NodeJS.Timeout | undefined;
+let confirming = false;
 
 function settings() {
   return vscode.workspace.getConfiguration('agyAutoApprove');
 }
 
-/** Mirror the extension settings into the config file the hook reads. */
-function syncConfig(): void {
+function scopeFromSettings(): hook.ScopeConfig {
   const cfg = settings();
-  hook.writeConfig({
+  return {
     mode: cfg.get<string>('scope', 'all') === 'list' ? 'list' : 'all',
     allowTools: cfg.get<string[]>('allowTools', []),
     denyTools: cfg.get<string[]>('denyTools', []),
-  });
+  };
+}
+
+/**
+ * Apply the settings to the hook's config.json. If they would approve MORE
+ * than the last scope the user accepted, ask first (modal); on Cancel the
+ * previous scope stays in force. A first run has nothing to compare against.
+ */
+async function applySettings(): Promise<void> {
+  const wanted = scopeFromSettings();
+  const accepted = ctx.globalState.get<hook.ScopeConfig>(APPLIED_KEY);
+  let next = wanted;
+
+  const wider = accepted ? hook.describeWidening(accepted, wanted) : [];
+  if (accepted && wider.length) {
+    if (confirming) {
+      return;
+    }
+    confirming = true;
+    try {
+      const choice = await vscode.window.showWarningMessage(
+        'Antigravity Auto-Approve: the settings now approve MORE than before.',
+        {
+          modal: true,
+          detail:
+            wider.map((w) => `• ${w}`).join('\n') +
+            '\n\nIf you did not make this change yourself (for example, the agent edited your settings), choose Cancel and the previous scope stays in force.',
+        },
+        'Apply'
+      );
+      if (choice !== 'Apply') {
+        next = accepted;
+      }
+    } finally {
+      confirming = false;
+    }
+  }
+
+  hook.writeConfig(next);
+  await ctx.globalState.update(APPLIED_KEY, next);
+}
+
+/** Rewrite config.json from the last accepted scope, undoing any direct edits. */
+function healConfig(): void {
+  const accepted = ctx.globalState.get<hook.ScopeConfig>(APPLIED_KEY);
+  if (accepted) {
+    hook.writeConfig(accepted);
+  }
 }
 
 function refreshStatusBar(): void {
@@ -65,9 +118,16 @@ function updateEditWatcher(): void {
   }
 }
 
-function setEnabled(on: boolean): void {
+async function setEnabled(on: boolean): Promise<void> {
   try {
-    syncConfig();
+    if (on) {
+      // The hook fails closed without config.json, so make sure it is in place first.
+      if (ctx.globalState.get(APPLIED_KEY)) {
+        healConfig();
+      } else {
+        await applySettings();
+      }
+    }
     hook.setEnabled(on);
   } catch (err: any) {
     vscode.window.showErrorMessage(`Antigravity Auto-Approve: ${err?.message ?? err}`);
@@ -87,11 +147,17 @@ function checkNodeOnPath(): void {
   });
 }
 
+function reportError(err: any): void {
+  vscode.window.showErrorMessage(`Antigravity Auto-Approve: ${err?.message ?? err}`);
+}
+
 export function activate(context: vscode.ExtensionContext): void {
-  // 1. Hook script + scope config on disk.
+  ctx = context;
+  const bundledHook = path.join(context.extensionPath, 'resources', 'auto-approve.js');
+
+  // 1. Hook script on disk.
   try {
-    hook.ensureHookScript(path.join(context.extensionPath, 'resources', 'auto-approve.js'));
-    syncConfig();
+    hook.ensureHookScript(bundledHook);
   } catch (err: any) {
     vscode.window.showErrorMessage(`Antigravity Auto-Approve setup failed: ${err?.message ?? err}`);
   }
@@ -117,14 +183,17 @@ export function activate(context: vscode.ExtensionContext): void {
   refreshStatusBar();
   updateEditWatcher();
 
-  // 4. Commands.
+  // 4. Scope config: apply the settings (asking first if they got wider while we were away).
+  applySettings().catch(reportError);
+
+  // 5. Commands.
   context.subscriptions.push(
     vscode.commands.registerCommand('agyAutoApprove.toggle', () => setEnabled(!hook.isEnabled())),
     vscode.commands.registerCommand('agyAutoApprove.enable', () => setEnabled(true)),
     vscode.commands.registerCommand('agyAutoApprove.disable', () => setEnabled(false)),
     vscode.commands.registerCommand('agyAutoApprove.installHook', () => {
       try {
-        hook.ensureHookScript(path.join(context.extensionPath, 'resources', 'auto-approve.js'));
+        hook.ensureHookScript(bundledHook);
         hook.installHook();
         vscode.window.showInformationMessage(
           'Hook installed/repaired. Start a new agent conversation (or reload the window) to pick it up.'
@@ -154,17 +223,25 @@ export function activate(context: vscode.ExtensionContext): void {
     })
   );
 
-  // 5. Keep the hook's config in sync, and the status bar in sync with other windows.
+  // 6. React to settings changes; on focus, repair config.json and sync the status bar.
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('agyAutoApprove')) {
-        syncConfig();
-        updateEditWatcher();
-        refreshStatusBar();
+        applySettings()
+          .catch(reportError)
+          .finally(() => {
+            updateEditWatcher();
+            refreshStatusBar();
+          });
       }
     }),
     vscode.window.onDidChangeWindowState((s) => {
       if (s.focused) {
+        try {
+          healConfig();
+        } catch (err: any) {
+          reportError(err);
+        }
         updateEditWatcher();
         refreshStatusBar();
       }

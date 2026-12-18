@@ -108,20 +108,31 @@ Off by default.
 
 ## Always prompts, even while ON
 
-- **Anything that touches its own controls.** A tool call whose arguments mention
-  `.gemini/auto-approve` or any `hooks.json` is never auto-approved. That stops the agent from
-  widening its own scope or installing a hook that keeps approving after you switch OFF. It
-  is a text match, so a deliberately disguised path can slip past it. It also means editing a
-  file whose *content* mentions `hooks.json` (like this README) shows the normal prompt.
-- **A broken `config.json`.** If the hook cannot read its scope config, it fails closed and
-  shows the normal prompt rather than approving everything.
+- **Anything that could change what gets approved.** A tool call whose arguments mention
+  `.gemini/auto-approve`, `.gemini/config`, any `hooks.json`, or the editor's
+  `User/settings.json` is never auto-approved, and neither is a shell command that mentions
+  `.gemini` at all. Paths are normalized first (`//`, `/./`, `x/..`). That stops the agent from
+  widening its own scope or planting a hook that keeps approving after you switch OFF.
+  Antigravity's own artifact writes under `~/.gemini/antigravity/` are still approved. Editing
+  a file whose *content* mentions `hooks.json` (like this README) shows the normal prompt.
+- **A missing or broken `config.json`.** The extension always writes it before turning the
+  hook ON, so if it's gone or unreadable the hook fails closed and shows the normal prompt.
 
-Scope settings are user-level only (`"scope": "application"`), so a repository you open
-cannot loosen them through its own `.vscode/settings.json`.
+**Backstop.** The path check matches text, so a shell command that builds a path at run time
+can get past it, but only if you've let shell commands through. Behind it:
+
+- Scope settings are user-level only (`"scope": "application"`), so a repository you open
+  cannot loosen them through its own `.vscode/settings.json`.
+- The extension remembers the last scope you accepted in its own storage inside the editor.
+  If the settings ever approve *more* than that (scope `list` → `all`, a tool removed from
+  `denyTools`, a tool added to `allowTools`), a modal asks you before it takes effect. Cancel
+  keeps the previous scope.
+- Whenever the window regains focus, `config.json` is rewritten from that accepted scope,
+  undoing any direct edits to it.
 
 ## Verified
 
-The test suite (`npm test`, 21 tests) runs the real hook script and the `hooks.json`
+The test suite (`npm test`, 27 tests) runs the real hook script and the `hooks.json`
 manager. End-to-end, against `agy` 1.6.0 with the `request-review` policy: with the hook
 OFF, a `run_command` call was refused ("a tool required the "command" permission … so it
 was auto-denied"); with the hook ON, the same call ran and the log recorded

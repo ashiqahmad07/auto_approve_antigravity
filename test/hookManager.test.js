@@ -106,6 +106,22 @@ test('setEnabled flips the live flag', () => {
   assert.equal(hm.isEnabled(), false);
 });
 
+test('describeWidening reports every way a new scope approves more', () => {
+  const list = { mode: 'list', allowTools: ['view_file'], denyTools: ['run_command'] };
+  assert.deepEqual(hm.describeWidening(list, list), []);
+  assert.equal(hm.describeWidening(list, { ...list, mode: 'all' }).length, 1);
+  assert.equal(hm.describeWidening(list, { ...list, denyTools: [] }).length, 1);
+  assert.equal(hm.describeWidening(list, { ...list, allowTools: ['view_file', 'run_command'] }).length, 1);
+});
+
+test('describeWidening ignores changes that only narrow the scope', () => {
+  const all = { mode: 'all', allowTools: [], denyTools: [] };
+  assert.deepEqual(hm.describeWidening(all, { ...all, mode: 'list', allowTools: ['view_file'] }), []);
+  assert.deepEqual(hm.describeWidening(all, { ...all, denyTools: ['run_command'] }), []);
+  // allowTools are irrelevant in "all" mode, so adding them widens nothing.
+  assert.deepEqual(hm.describeWidening(all, { ...all, allowTools: ['x'] }), []);
+});
+
 test('installed script + written config drive real hook decisions', () => {
   const home = useFreshHome();
   hm.ensureHookScript(BUNDLED_HOOK);

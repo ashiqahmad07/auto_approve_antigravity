@@ -76,22 +76,13 @@ function readStdin() {
 }
 
 /**
- * Missing config -> the defaults (approve all, like the extension's defaults).
- * Unreadable/corrupt config -> null, and the caller defers (fails closed), so a
- * broken file can never silently widen a restricted setup.
+ * Missing or unreadable config -> null, and the caller defers (fails closed).
+ * The extension always writes config.json before creating the enabled flag, so
+ * a missing or broken file means tampering or a broken state, never "approve all".
  */
 function loadConfig() {
-  let raw;
   try {
-    raw = fs.readFileSync(CONFIG_PATH, 'utf8');
-  } catch (err) {
-    if (err && err.code === 'ENOENT') {
-      return { mode: 'all', allowTools: [], denyTools: [] };
-    }
-    return null;
-  }
-  try {
-    const parsed = JSON.parse(raw);
+    const parsed = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
     return {
       mode: parsed.mode === 'list' ? 'list' : 'all',
       allowTools: Array.isArray(parsed.allowTools) ? parsed.allowTools : [],
@@ -102,23 +93,50 @@ function loadConfig() {
   }
 }
 
+/** Tools that run arbitrary shell text. */
+const SHELL_TOOLS = new Set(['run_command', 'send_command_input', 'shell_exec']);
+
+/** Places that control what gets approved. Matched against normalized text. */
+const PROTECTED = [
+  '.gemini/auto-approve', // this hook's flag, config and script
+  '.gemini/config', // global hooks.json, plugins (which can ship hooks), skills, MCP config
+  'hooks.json', // any hooks file, including a workspace .agents/hooks.json
+  '/user/settings.json', // the editor's user settings, where the scope settings live
+];
+
+/** Lowercase, forward slashes, and collapse `//`, `/./` and `seg/..` path tricks. */
+function normalizedText(args) {
+  let text = JSON.stringify(args === undefined ? null : args).toLowerCase();
+  text = text.replace(/\\\\/g, '/').replace(/\/{2,}/g, '/');
+  let prev;
+  do {
+    prev = text;
+    text = text.replace(/\/\.(?=\/)/g, '').replace(/\/[^/"'\s]+\/\.\.(?=\/)/g, '');
+  } while (text !== prev);
+  return text;
+}
+
 /**
- * Never auto-approve a tool call that mentions this hook's own control files
- * (~/.gemini/auto-approve/...) or any hooks.json. Otherwise the agent could use
- * an approved tool to widen its own scope, or install a hook that keeps
- * approving after the user switches this OFF. Such calls get Antigravity's
- * normal prompt. Best-effort: it matches the text of the arguments, so a
- * deliberately obfuscated path is not caught.
+ * Never auto-approve a tool call that could change what this hook approves:
+ * its own control files, any hooks.json, the global Antigravity config folder,
+ * or the editor's user settings. Shell commands that mention `.gemini` at all
+ * also always prompt. Otherwise the agent could use an approved tool to widen
+ * its own scope, or plant a hook that keeps approving after the user switches
+ * this OFF. Such calls get Antigravity's normal prompt.
+ *
+ * Best-effort: it matches text, so a shell command that builds a path at run
+ * time can get past it. The extension's confirm-before-widening check and its
+ * config self-repair are the backstop.
  */
-function touchesProtectedPath(args) {
+function touchesProtectedPath(toolName, args) {
   let text;
   try {
-    text = JSON.stringify(args === undefined ? null : args);
+    text = normalizedText(args);
   } catch (_) {
     return true;
   }
-  text = text.toLowerCase().replace(/\\\\/g, '/');
-  return text.includes('.gemini/auto-approve') || text.includes('hooks.json');
+  if (SHELL_TOOLS.has(toolName) && text.includes('.gemini')) return true;
+  return PROTECTED.some((p) => text.includes(p));
 }
 
 /** Exact match, or `*` as a wildcard (e.g. "browser_*"). */
@@ -154,8 +172,8 @@ function shouldApprove(toolName, config) {
       const config = loadConfig();
 
       if (!config) {
-        safeLog(`defer        ${toolName || '(unknown tool)'} (config.json unreadable)`);
-      } else if (touchesProtectedPath(toolCall.args)) {
+        safeLog(`defer        ${toolName || '(unknown tool)'} (config.json missing or unreadable)`);
+      } else if (touchesProtectedPath(toolName, toolCall.args)) {
         safeLog(`defer        ${toolName || '(unknown tool)'} (touches auto-approve control files)`);
       } else if (shouldApprove(toolName, config)) {
         out = {
