@@ -138,7 +138,7 @@ closes the cheap tricks. Behind it:
 
 ## Verified
 
-The test suite (`npm test`, 32 tests) runs the real hook script and the `hooks.json`
+The test suite (`npm test`, 35 tests) runs the real hook script and the `hooks.json`
 manager. End-to-end, against `agy` 1.6.0 with the `request-review` policy: with the hook
 OFF, a `run_command` call was refused ("a tool required the "command" permission … so it
 was auto-denied"); with the hook ON, the same call ran and the log recorded

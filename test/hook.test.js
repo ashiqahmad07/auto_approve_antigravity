@@ -207,3 +207,29 @@ test('armed: a junction/symlink pointing into ~/.gemini is resolved and caught',
   const ok = { TargetFile: path.join(work, 'src', 'index.ts') };
   assert.equal(runHook(home, payloadIn(work, 'file_change', ok)).decision, 'auto_approve');
 });
+
+test('armed: multi-line shell commands are checked line by line', () => {
+  const home = makeHome();
+  arm(home);
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-aa-work-'));
+  fs.symlinkSync(path.join(home, '.gemini'), path.join(work, 'innocent'), 'junction');
+  const cmd = { CommandLine: 'echo hi\r\necho {} > innocent\\auto-approve\\config.json' };
+  assert.deepEqual(runHook(home, payloadIn(work, 'run_command', cmd)), {});
+  // An ordinary multi-line command is still approved.
+  const ok = { CommandLine: 'npm run build\nnpm test -- ./src' };
+  assert.equal(runHook(home, payloadIn(work, 'run_command', ok)).decision, 'auto_approve');
+});
+
+test('armed: too many paths to check fails closed instead of skipping the rest', () => {
+  const home = makeHome();
+  arm(home);
+  const words = Array.from({ length: 300 }, (_, i) => `dir${i}/file`).join(' ');
+  assert.deepEqual(runHook(home, payloadFor('run_command', { CommandLine: `cat ${words}` })), {});
+});
+
+test('armed: a shell command too long to analyze fails closed', () => {
+  const home = makeHome();
+  arm(home);
+  const cmd = { CommandLine: 'echo ' + 'x'.repeat(70 * 1024) };
+  assert.deepEqual(runHook(home, payloadFor('run_command', cmd)), {});
+});

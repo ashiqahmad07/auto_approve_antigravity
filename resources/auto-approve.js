@@ -149,8 +149,10 @@ function touchesProtectedPath(toolName, args, cwd) {
 
   // Resolve path-looking arguments for real, so links, junctions and short
   // names that point into the protected folders are caught too.
+  const candidates = pathCandidates(toolName, args);
+  if (candidates === null) return true; // can't check it all: fail closed
   const dirs = protectedDirs();
-  for (const piece of pathCandidates(toolName, args)) {
+  for (const piece of candidates) {
     let real;
     try {
       real = canonicalPath(resolveCandidate(piece, cwd));
@@ -194,19 +196,35 @@ function collectStrings(value, out) {
   else if (value && typeof value === 'object') Object.values(value).forEach((v) => collectStrings(v, out));
 }
 
-/** Path-looking argument values; for shell tools, the words of the command line. */
+const MAX_CANDIDATES = 256;
+const MAX_SHELL_CHARS = 64 * 1024;
+
+/**
+ * Path-looking argument values; for shell tools, every word of every line.
+ * Returns null when the arguments can't be fully checked (a shell command too
+ * long to analyze, or more paths than the cap), and the caller fails closed.
+ * Only non-shell multi-line or very long values (file contents) are skipped.
+ */
 function pathCandidates(toolName, args) {
+  const shell = SHELL_TOOLS.has(toolName);
   const strings = [];
   collectStrings(args, strings);
   const out = [];
   for (const s of strings) {
-    if (s.length > 4096 || /[\r\n]/.test(s)) continue; // file contents, not paths
-    const pieces = SHELL_TOOLS.has(toolName) ? s.split(/[\s"'`<>|&;()=,]+/) : [s];
+    if (shell) {
+      if (s.length > MAX_SHELL_CHARS) return null;
+    } else if (s.length > 4096 || /[\r\n]/.test(s)) {
+      continue; // file contents, not a path
+    }
+    const pieces = shell ? s.split(/[\s"'`<>|&;()=,]+/) : [s];
     for (const piece of pieces) {
-      if (piece && (/[\\/]/.test(piece) || piece.startsWith('~'))) out.push(piece);
+      if (piece && (/[\\/]/.test(piece) || piece.startsWith('~'))) {
+        out.push(piece);
+        if (out.length > MAX_CANDIDATES) return null;
+      }
     }
   }
-  return out.slice(0, 64);
+  return out;
 }
 
 function resolveCandidate(piece, cwd) {

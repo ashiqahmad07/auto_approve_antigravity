@@ -27,7 +27,7 @@ fails. Do not work around a failure by hand-editing `~/.gemini/config/hooks.json
    stop and tell the user to install it from https://nodejs.org. The hook runs as `node …`
    and does nothing without it.
 2. **Install dev dependencies.** Run `npm install`.
-3. **Build and test.** Run `npm test`. Expected: `tests 32`, `pass 32`, `fail 0`. If any
+3. **Build and test.** Run `npm test`. Expected: `tests 35`, `pass 35`, `fail 0`. If any
    test fails, stop and show the user the failing test names.
 4. **Package.** Run `npx --yes @vscode/vsce package`. Expected:
    `antigravity-auto-approve-0.1.0.vsix` appears in the repository root.
