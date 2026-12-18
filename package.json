@@ -1,0 +1,106 @@
+{
+  "name": "antigravity-auto-approve",
+  "displayName": "Antigravity Auto-Approve",
+  "description": "Automatically approve Antigravity agent permission prompts via a global PreToolUse hook, with a status-bar ON/OFF toggle.",
+  "version": "0.1.0",
+  "publisher": "local",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ashiqahmad07/auto_approve_antigravity.git"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "agyAutoApprove.toggle",
+        "title": "Antigravity Auto-Approve: Toggle On/Off"
+      },
+      {
+        "command": "agyAutoApprove.enable",
+        "title": "Antigravity Auto-Approve: Enable"
+      },
+      {
+        "command": "agyAutoApprove.disable",
+        "title": "Antigravity Auto-Approve: Disable"
+      },
+      {
+        "command": "agyAutoApprove.installHook",
+        "title": "Antigravity Auto-Approve: Install / Repair Hook"
+      },
+      {
+        "command": "agyAutoApprove.uninstallHook",
+        "title": "Antigravity Auto-Approve: Uninstall Hook"
+      },
+      {
+        "command": "agyAutoApprove.openLog",
+        "title": "Antigravity Auto-Approve: Open Hook Log"
+      }
+    ],
+    "configuration": {
+      "title": "Antigravity Auto-Approve",
+      "properties": {
+        "agyAutoApprove.scope": {
+          "type": "string",
+          "enum": [
+            "all",
+            "list"
+          ],
+          "default": "all",
+          "markdownDescription": "`all` auto-approves every agent tool call. `list` only auto-approves tools named in `agyAutoApprove.allowTools`."
+        },
+        "agyAutoApprove.allowTools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "view_file",
+            "view_file_outline",
+            "view_code_item",
+            "list_directory",
+            "grep_search",
+            "find",
+            "file_change",
+            "command_status",
+            "read_terminal"
+          ],
+          "markdownDescription": "Antigravity tool names to auto-approve when `scope` is `list`. `*` is a wildcard, e.g. `browser_*`. Common names: `run_command`, `file_change`, `view_file`, `mcp_tool`, `read_url_content`, `open_browser_url`, `browser_*`."
+        },
+        "agyAutoApprove.denyTools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "Tool names that are NEVER auto-approved (they fall through to Antigravity's normal permission prompt). Wins over everything else. `*` is a wildcard."
+        },
+        "agyAutoApprove.autoAcceptEdits": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "While auto-approve is ON, also accept the agent's pending file edits (the inline diff review) automatically, by running Antigravity's **Accept Changes in All Files** shortly after files change."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "test": "npm run compile && node --test test/"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.4.0"
+  }
+}

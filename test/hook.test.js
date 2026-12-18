@@ -1,0 +1,113 @@
+'use strict';
+/*
+ * Tests for resources/auto-approve.js — the PreToolUse hook Antigravity runs
+ * before every tool call. Each test runs the real script as a child process,
+ * exactly like Antigravity does: JSON payload on stdin, JSON decision on stdout.
+ * AGY_AUTO_APPROVE_HOME points the script at a throwaway home directory.
+ */
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const HOOK = path.join(__dirname, '..', 'resources', 'auto-approve.js');
+
+function makeHome() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'agy-aa-hook-'));
+}
+
+function baseDir(home) {
+  return path.join(home, '.gemini', 'auto-approve');
+}
+
+function arm(home, config) {
+  fs.mkdirSync(baseDir(home), { recursive: true });
+  fs.writeFileSync(path.join(baseDir(home), 'enabled'), new Date().toISOString());
+  if (config !== undefined) {
+    const body = typeof config === 'string' ? config : JSON.stringify(config);
+    fs.writeFileSync(path.join(baseDir(home), 'config.json'), body);
+  }
+}
+
+function payloadFor(toolName) {
+  return JSON.stringify({
+    toolCall: { id: 'toolu_01', name: toolName, args: { CommandLine: 'npm test' } },
+    stepIdx: 3,
+    conversationId: 'c-1',
+    hookEventName: 'PreToolUse',
+    cwd: '/tmp/ws',
+  });
+}
+
+function runHook(home, stdin) {
+  const res = spawnSync(process.execPath, [HOOK], {
+    input: stdin,
+    env: { ...process.env, AGY_AUTO_APPROVE_HOME: home },
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+  assert.equal(res.status, 0, `hook exited ${res.status}: ${res.stderr}`);
+  return JSON.parse(res.stdout);
+}
+
+test('when not armed, emits {} so the normal permission prompt applies', () => {
+  const home = makeHome();
+  assert.deepEqual(runHook(home, payloadFor('run_command')), {});
+});
+
+test('when armed with default scope, auto-approves any tool', () => {
+  const home = makeHome();
+  arm(home);
+  const out = runHook(home, payloadFor('run_command'));
+  assert.equal(out.decision, 'auto_approve');
+  assert.equal(typeof out.reason, 'string');
+});
+
+test('armed: a tool in denyTools falls through to the normal prompt', () => {
+  const home = makeHome();
+  arm(home, { mode: 'all', allowTools: [], denyTools: ['run_command'] });
+  assert.deepEqual(runHook(home, payloadFor('run_command')), {});
+});
+
+test('armed: denyTools supports * wildcards', () => {
+  const home = makeHome();
+  arm(home, { mode: 'all', allowTools: [], denyTools: ['browser_*'] });
+  assert.deepEqual(runHook(home, payloadFor('browser_click_element')), {});
+  assert.equal(runHook(home, payloadFor('view_file')).decision, 'auto_approve');
+});
+
+test('armed list mode: only tools in allowTools are approved', () => {
+  const home = makeHome();
+  arm(home, { mode: 'list', allowTools: ['view_file'], denyTools: [] });
+  assert.equal(runHook(home, payloadFor('view_file')).decision, 'auto_approve');
+  assert.deepEqual(runHook(home, payloadFor('run_command')), {});
+});
+
+test('armed: deny wins over allow', () => {
+  const home = makeHome();
+  arm(home, { mode: 'list', allowTools: ['run_command'], denyTools: ['run_command'] });
+  assert.deepEqual(runHook(home, payloadFor('run_command')), {});
+});
+
+test('armed: corrupt config.json falls back to approving everything', () => {
+  const home = makeHome();
+  arm(home, '{ not json');
+  assert.equal(runHook(home, payloadFor('run_command')).decision, 'auto_approve');
+});
+
+test('armed: malformed stdin is not approved', () => {
+  const home = makeHome();
+  arm(home);
+  assert.deepEqual(runHook(home, 'not json at all'), {});
+});
+
+test('armed: approvals are written to hook.log', () => {
+  const home = makeHome();
+  arm(home);
+  runHook(home, payloadFor('run_command'));
+  const log = fs.readFileSync(path.join(baseDir(home), 'hook.log'), 'utf8');
+  assert.match(log, /auto_approve\s+run_command/);
+});
