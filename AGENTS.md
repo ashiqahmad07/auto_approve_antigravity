@@ -27,7 +27,7 @@ fails. Do not work around a failure by hand-editing `~/.gemini/config/hooks.json
    stop and tell the user to install it from https://nodejs.org. The hook runs as `node …`
    and does nothing without it.
 2. **Install dev dependencies.** Run `npm install`.
-3. **Build and test.** Run `npm test`. Expected: `tests 17`, `pass 17`, `fail 0`. If any
+3. **Build and test.** Run `npm test`. Expected: `tests 21`, `pass 21`, `fail 0`. If any
    test fails, stop and show the user the failing test names.
 4. **Package.** Run `npx --yes @vscode/vsce package`. Expected:
    `antigravity-auto-approve-0.1.0.vsix` appears in the repository root.
@@ -55,6 +55,11 @@ flag file yourself.
 - **The hook must always exit 0 and print valid JSON.** When OFF, or when a tool is not in
   scope, print exactly `{}`. Antigravity parses hook output strictly, so unknown top-level
   keys make it fail.
+- **Keep the safety exceptions.** The hook must never auto-approve a tool call whose
+  arguments mention `.gemini/auto-approve` or `hooks.json` (no agent self-escalation). It
+  must fail closed (print `{}`) when `config.json` exists but cannot be parsed. Every
+  `agyAutoApprove.*` setting must keep `"scope": "application"`, so a workspace cannot
+  loosen it. Tests cover all three; do not remove them.
 - **Never remove or rewrite other entries in `~/.gemini/config/hooks.json`.** Only the
   `antigravity-auto-approve` key belongs to this extension. If the file is not valid JSON,
   refuse and report it; do not overwrite it. `src/hookManager.ts` already enforces this, and

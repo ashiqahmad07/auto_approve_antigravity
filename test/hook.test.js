@@ -32,9 +32,9 @@ function arm(home, config) {
   }
 }
 
-function payloadFor(toolName) {
+function payloadFor(toolName, args = { CommandLine: 'npm test' }) {
   return JSON.stringify({
-    toolCall: { id: 'toolu_01', name: toolName, args: { CommandLine: 'npm test' } },
+    toolCall: { id: 'toolu_01', name: toolName, args },
     stepIdx: 3,
     conversationId: 'c-1',
     hookEventName: 'PreToolUse',
@@ -92,10 +92,35 @@ test('armed: deny wins over allow', () => {
   assert.deepEqual(runHook(home, payloadFor('run_command')), {});
 });
 
-test('armed: corrupt config.json falls back to approving everything', () => {
+test('armed: corrupt config.json defers to the normal prompt (fails closed)', () => {
   const home = makeHome();
   arm(home, '{ not json');
+  assert.deepEqual(runHook(home, payloadFor('run_command')), {});
+});
+
+test('armed: missing config.json uses the default (approve all)', () => {
+  const home = makeHome();
+  arm(home);
   assert.equal(runHook(home, payloadFor('run_command')).decision, 'auto_approve');
+});
+
+test('armed: never auto-approves edits to its own control files', () => {
+  const home = makeHome();
+  arm(home, { mode: 'list', allowTools: ['file_change'], denyTools: [] });
+  const target = 'C:\\Users\\someone\\.gemini\\auto-approve\\config.json';
+  assert.deepEqual(runHook(home, payloadFor('file_change', { TargetFile: target })), {});
+  // An ordinary workspace edit is still approved.
+  const normal = payloadFor('file_change', { TargetFile: 'C:\\work\\app\\src\\index.ts' });
+  assert.equal(runHook(home, normal).decision, 'auto_approve');
+});
+
+test('armed: never auto-approves commands that touch a hooks.json', () => {
+  const home = makeHome();
+  arm(home);
+  const cmd = { CommandLine: 'echo {} > ~/.gemini/config/hooks.json' };
+  assert.deepEqual(runHook(home, payloadFor('run_command', cmd)), {});
+  const ws = { CommandLine: 'node -e "require(\'fs\').writeFileSync(\'.agents/HOOKS.JSON\', \'{}\')"' };
+  assert.deepEqual(runHook(home, payloadFor('run_command', ws)), {});
 });
 
 test('armed: malformed stdin is not approved', () => {

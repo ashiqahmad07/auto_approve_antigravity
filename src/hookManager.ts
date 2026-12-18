@@ -77,12 +77,16 @@ function readHooksJson(file: string): Record<string, any> {
   }
 }
 
-/** Write via a temp file + rename so Antigravity never reads a half-written file. */
-function writeHooksJson(file: string, data: Record<string, any>): void {
+/** Write via a temp file + rename so readers never see a half-written file. */
+function writeJsonAtomic(file: string, data: unknown): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
   fs.renameSync(tmp, file);
+}
+
+function writeHooksJson(file: string, data: Record<string, any>): void {
+  writeJsonAtomic(file, data);
 }
 
 function ourEntry(): Record<string, any> {
@@ -139,8 +143,8 @@ export function isEnabled(): boolean {
   return fs.existsSync(paths().flag);
 }
 
-/** Write the scope config the hook reads on every call. */
+/** Write the scope config the hook reads on every call (atomically: the hook
+ *  fails closed on a corrupt file, so it must never see a partial write). */
 export function writeConfig(config: ScopeConfig): void {
-  ensureBaseDir();
-  fs.writeFileSync(paths().config, JSON.stringify(config, null, 2) + '\n', 'utf8');
+  writeJsonAtomic(paths().config, config);
 }

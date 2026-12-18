@@ -75,18 +75,50 @@ function readStdin() {
   });
 }
 
+/**
+ * Missing config -> the defaults (approve all, like the extension's defaults).
+ * Unreadable/corrupt config -> null, and the caller defers (fails closed), so a
+ * broken file can never silently widen a restricted setup.
+ */
 function loadConfig() {
-  const fallback = { mode: 'all', allowTools: [], denyTools: [] };
+  let raw;
   try {
-    const parsed = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+    raw = fs.readFileSync(CONFIG_PATH, 'utf8');
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return { mode: 'all', allowTools: [], denyTools: [] };
+    }
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw);
     return {
       mode: parsed.mode === 'list' ? 'list' : 'all',
       allowTools: Array.isArray(parsed.allowTools) ? parsed.allowTools : [],
       denyTools: Array.isArray(parsed.denyTools) ? parsed.denyTools : [],
     };
   } catch (_) {
-    return fallback;
+    return null;
   }
+}
+
+/**
+ * Never auto-approve a tool call that mentions this hook's own control files
+ * (~/.gemini/auto-approve/...) or any hooks.json. Otherwise the agent could use
+ * an approved tool to widen its own scope, or install a hook that keeps
+ * approving after the user switches this OFF. Such calls get Antigravity's
+ * normal prompt. Best-effort: it matches the text of the arguments, so a
+ * deliberately obfuscated path is not caught.
+ */
+function touchesProtectedPath(args) {
+  let text;
+  try {
+    text = JSON.stringify(args === undefined ? null : args);
+  } catch (_) {
+    return true;
+  }
+  text = text.toLowerCase().replace(/\\\\/g, '/');
+  return text.includes('.gemini/auto-approve') || text.includes('hooks.json');
 }
 
 /** Exact match, or `*` as a wildcard (e.g. "browser_*"). */
@@ -117,10 +149,15 @@ function shouldApprove(toolName, config) {
       } catch (_) {
         payload = {};
       }
-      const toolName = (payload && payload.toolCall && payload.toolCall.name) || '';
+      const toolCall = (payload && payload.toolCall) || {};
+      const toolName = toolCall.name || '';
       const config = loadConfig();
 
-      if (shouldApprove(toolName, config)) {
+      if (!config) {
+        safeLog(`defer        ${toolName || '(unknown tool)'} (config.json unreadable)`);
+      } else if (touchesProtectedPath(toolCall.args)) {
+        safeLog(`defer        ${toolName || '(unknown tool)'} (touches auto-approve control files)`);
+      } else if (shouldApprove(toolName, config)) {
         out = {
           decision: 'auto_approve',
           reason: `Auto-approved by Antigravity Auto-Approve (${config.mode})`,

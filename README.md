@@ -106,9 +106,22 @@ Off by default.
 - **File uploads.** Antigravity asks once per upload, even in Turbo.
 - **Organization-enforced policies** on business accounts.
 
+## Always prompts, even while ON
+
+- **Anything that touches its own controls.** A tool call whose arguments mention
+  `.gemini/auto-approve` or any `hooks.json` is never auto-approved. That stops the agent from
+  widening its own scope or installing a hook that keeps approving after you switch OFF. It
+  is a text match, so a deliberately disguised path can slip past it. It also means editing a
+  file whose *content* mentions `hooks.json` (like this README) shows the normal prompt.
+- **A broken `config.json`.** If the hook cannot read its scope config, it fails closed and
+  shows the normal prompt rather than approving everything.
+
+Scope settings are user-level only (`"scope": "application"`), so a repository you open
+cannot loosen them through its own `.vscode/settings.json`.
+
 ## Verified
 
-The test suite (`npm test`, 17 tests) runs the real hook script and the `hooks.json`
+The test suite (`npm test`, 21 tests) runs the real hook script and the `hooks.json`
 manager. End-to-end, against `agy` 1.6.0 with the `request-review` policy: with the hook
 OFF, a `run_command` call was refused ("a tool required the "command" permission … so it
 was auto-denied"); with the hook ON, the same call ran and the log recorded

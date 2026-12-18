@@ -51,6 +51,7 @@
       "properties": {
         "agyAutoApprove.scope": {
           "type": "string",
+          "scope": "application",
           "enum": [
             "all",
             "list"
@@ -60,6 +61,7 @@
         },
         "agyAutoApprove.allowTools": {
           "type": "array",
+          "scope": "application",
           "items": {
             "type": "string"
           },
@@ -78,6 +80,7 @@
         },
         "agyAutoApprove.denyTools": {
           "type": "array",
+          "scope": "application",
           "items": {
             "type": "string"
           },
@@ -86,6 +89,7 @@
         },
         "agyAutoApprove.autoAcceptEdits": {
           "type": "boolean",
+          "scope": "application",
           "default": false,
           "markdownDescription": "While auto-approve is ON, also accept the agent's pending file edits (the inline diff review) automatically, by running Antigravity's **Accept Changes in All Files** shortly after files change."
         }
